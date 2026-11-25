@@ -48,6 +48,13 @@ must already be RHSM-registered; the scripts intentionally do not handle registr
 Then run `make deploy CONFIG=...` to build and install dpusimaas with the configured hypervisors and
 slot limits.
 
+Where there's no lab LAN to bridge onto (a cloud VPC), set `LAN_MODE=private` and run
+`make private-lan` after preparing the hypervisors: the simulators get a LAN of their own
+(`PRIVATE_LAN_CIDR`), a bridge on each hypervisor joined by a VXLAN, with the aarch64 hypervisor as
+its router and DHCP server. Host-trusted hosts are named `sim-<lease>` there. Whatever must reach
+the simulators directly, like the cluster's nodes, routes `PRIVATE_LAN_CIDR` to the aarch64
+hypervisor; see `deploy/setup-private-lan.sh`. The hypervisors can be CentOS Stream as well as RHEL.
+
 dpusimaas itself is Rust (`src/`). Each DPU's BMC is `mockbmc` (`mockbmc/`), a small Go wrapper
 around upstream DPF's mock BlueField Redfish server, so it stays the same as upstream; dpusimaas runs
 one per lease. The host's IPMI BMC is `src/ipmi_bmc.py` (pyghmi), its Redfish sushy-tools

@@ -9,9 +9,10 @@
 #   igb-no-vf-loopback.patch  no VF-to-VF switching inside the NIC (x-vf-loopback=false): all VF
 #                             traffic goes out to the DPU, as through a BlueField's eswitch
 #
-# The build runs in a UBI container of the host's RHEL release, with the host's subscription. It
-# takes a while, and is skipped when the installed binary was built from the same qemu-kvm and
-# patches.
+# The build runs in a container of the host's release: UBI with the host's RHSM subscription on
+# RHEL, or CentOS Stream's own image and repositories on CentOS Stream (as on a cloud, where RHEL
+# comes through RHUI and its containers get no source RPMs). It takes a while, and is skipped
+# when the installed binary was built from the same qemu-kvm and patches.
 set -euo pipefail
 
 HOST=${HOST:?the x86 hypervisor (ssh target)}
@@ -29,21 +30,28 @@ set -euo pipefail
 nvr=$(rpm -q --qf '%{VERSION}-%{RELEASE}' qemu-kvm)
 # The dist tag (.el9_6) must match the installed qemu-kvm's: its modules only load into the same build.
 dist=$(rpm -q --qf '%{RELEASE}' qemu-kvm | grep -o '\.el[0-9_]*')
-ubi="registry.access.redhat.com/ubi$(rpm -E %rhel)/ubi:$(sed 's/.*release \([0-9.]*\).*/\1/' /etc/redhat-release)"
+image="registry.access.redhat.com/ubi$(rpm -E %rhel)/ubi:$(sed 's/.*release \([0-9.]*\).*/\1/' /etc/redhat-release)"
+source_repo="rhel-$(rpm -E %rhel)-for-x86_64-appstream-source-rpms"
+crb_repo="codeready-builder-for-rhel-$(rpm -E %rhel)-x86_64-rpms"
+if . /etc/os-release && [ "$ID" = centos ]; then
+    image="quay.io/centos/centos:stream$(rpm -E %rhel)"
+    source_repo=appstream-source
+    crb_repo=crb
+fi
 want="qemu-kvm-$nvr $STAMP"
 if [ -x "$TARGET" ] && [ "$(cat "$TARGET.built-from" 2>/dev/null)" = "$want" ]; then
     echo "$TARGET is already built from $want"
     exit 0
 fi
-echo "Building qemu-kvm-$nvr with the igb patches in $ubi (this takes a while)"
+echo "Building qemu-kvm-$nvr with the igb patches in $image (this takes a while)"
 # Bounded parallelism and no process limit: with all of a big host's cores, the build runs out of
 # processes and threads.
-podman run --rm --pids-limit=-1 --cgroups=disabled -v "$WORK:/work:Z" "$ubi" bash -euc "
+podman run --rm --pids-limit=-1 --cgroups=disabled -v "$WORK:/work:Z" "$image" bash -euc "
     dnf -q -y install rpm-build dnf-plugins-core >/dev/null
     cd /work
-    [ -f qemu-kvm-$nvr.src.rpm ] || dnf -q download --source --enablerepo=rhel-\$(rpm -E %rhel)-for-x86_64-appstream-source-rpms qemu-kvm-$nvr
+    [ -f qemu-kvm-$nvr.src.rpm ] || dnf -q download --source --enablerepo=$source_repo qemu-kvm-$nvr
     rpm -i qemu-kvm-$nvr.src.rpm
-    dnf -q -y builddep --enablerepo=codeready-builder-for-rhel-\$(rpm -E %rhel)-x86_64-rpms ~/rpmbuild/SPECS/qemu-kvm.spec >/dev/null
+    dnf -q -y builddep --enablerepo=$crb_repo ~/rpmbuild/SPECS/qemu-kvm.spec >/dev/null
     cp igb-vpd.patch igb-no-vf-loopback.patch ~/rpmbuild/SOURCES/
     last=\$(grep -n '^Patch[0-9]*:' ~/rpmbuild/SPECS/qemu-kvm.spec | tail -1 | cut -d: -f1)
     sed -i \"\${last}a Patch9999: igb-vpd.patch\nPatch10000: igb-no-vf-loopback.patch\" ~/rpmbuild/SPECS/qemu-kvm.spec

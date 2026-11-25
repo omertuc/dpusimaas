@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepares an x86 hypervisor for dpusimaas host VMs: packages, libvirt, br0, storage, and the
-# patched QEMU. Idempotent. The host must already be RHSM-registered; credentials are deliberately
-# not handled here.
+# patched QEMU. Idempotent. The host needs package repositories (RHSM, RHUI or CentOS Stream);
+# registration credentials are deliberately not handled here.
 set -euo pipefail
 
 config=${CONFIG:-}
@@ -32,6 +32,7 @@ fi
 X86_HV=${X86_HV:?the x86 hypervisor (ssh target)}
 X86_LAN_INTERFACE=${X86_LAN_INTERFACE:-}
 X86_STORAGE_DIR=${X86_STORAGE_DIR:-/var/lib/libvirt/images}
+LAN_MODE=${LAN_MODE:-bridged}
 X86_BRIDGE_MTU=${X86_BRIDGE_MTU:-9000}
 BUILD_QEMU=${BUILD_QEMU:-1}
 
@@ -48,10 +49,16 @@ fail() {
     exit 1
 }
 
+case "$LAN_MODE" in
+    bridged|private) ;;
+    *) fail "LAN_MODE must be bridged or private (got $LAN_MODE)" ;;
+esac
+
 printf -v remote_env '%q ' \
     X86_LAN_INTERFACE="$X86_LAN_INTERFACE" \
     X86_STORAGE_DIR="$X86_STORAGE_DIR" \
-    X86_BRIDGE_MTU="$X86_BRIDGE_MTU"
+    X86_BRIDGE_MTU="$X86_BRIDGE_MTU" \
+    LAN_MODE="$LAN_MODE"
 
 echo "Preparing $X86_HV for x86 simulator hosts"
 set +e
@@ -64,9 +71,9 @@ fail() {
     exit 1
 }
 
-if ! subscription-manager status >/dev/null; then
-    fail "$HOSTNAME is not RHSM-registered. Register it (or set up an activation key) first; this script does not handle credentials."
-fi
+# RHEL registered with RHSM, RHEL on a cloud's RHUI, or CentOS Stream: whatever gives it packages.
+dnf -q repolist --enabled 2>/dev/null | grep -q . ||
+    fail "$HOSTNAME has no enabled package repositories: register it with RHSM first"
 
 dnf -q -y install qemu-kvm libvirt libvirt-client virt-install podman policycoreutils-python-utils
 systemctl enable --now libvirtd
@@ -95,6 +102,11 @@ done
 pool_state=$(virsh pool-info default)
 [[ "$pool_state" =~ State:[[:space:]]+(running|active) ]] || fail "libvirt pool default did not start"
 virsh pool-autostart default >/dev/null
+
+if [ "$LAN_MODE" = private ]; then
+    echo "br0 is the private LAN's (make private-lan), not bridged onto the LAN"
+    exit 0
+fi
 
 if nmcli -g GENERAL.CONNECTION device show br0 2>/dev/null | grep -q .; then
     echo "br0 is already configured"
@@ -148,6 +160,9 @@ if [ "$status" -ne 0 ]; then
     fi
 fi
 
+if [ "$LAN_MODE" = private ]; then
+    bridge_state=connected
+else
 for _ in $(seq 60); do
     # shellcheck disable=SC2029
     bridge_state=$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$X86_HV" \
@@ -157,6 +172,7 @@ for _ in $(seq 60); do
     esac
     sleep 2
 done
+fi
 case "$bridge_state" in
     connected|'100 (connected)') ;;
     *) fail "br0 did not become connected on $X86_HV" ;;

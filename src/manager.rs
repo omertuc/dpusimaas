@@ -15,7 +15,7 @@ use crate::{
     bmc::{self, MockBmc},
     capacity::{SimulatorKind, SlotLimits},
     dhcp::{self, DhcpLease},
-    fabric,
+    dhcp_hosts, fabric,
     host::{HostConfig, Link},
     lease::{Lease, LeaseState, LeaseTerms, Level, Mode, default_cluster, expiry, until_text},
     netns,
@@ -36,6 +36,8 @@ pub struct ServiceConfig {
     pub mockbmc: PathBuf,
     /// Firmware versions a BFB without a software inventory installs (mockbmc's -bfb-versions).
     pub bfb_versions: String,
+    /// dnsmasq's --dhcp-hostsdir, on a private LAN: where host-trusted hosts get their names.
+    pub dhcp_hosts_dir: Option<PathBuf>,
     pub slots: SlotLimits,
     pub vm: VmConfig,
     /// Host-trusted leases' hosts.
@@ -283,6 +285,11 @@ impl LeaseManager {
             .ensure(lease)
             .await
             .context("creating the host VM")?;
+        if let Some(dir) = &self.config.dhcp_hosts_dir {
+            dhcp_hosts::add(dir, lease, &host.boot_mac)
+                .await
+                .context("naming the host for DHCP")?;
+        }
         self.start_host_bmc(lease, &host_config.host_uuid(lease).await?, &stop)
             .await?;
         self.spawn_address_renewal(&lease.id, address.lease_time, stop.clone());
@@ -346,6 +353,11 @@ impl LeaseManager {
             && let Err(error) = self.config.host.delete(&lease).await
         {
             tracing::error!(lease = lease_id, "deleting the host VM: {error:#}");
+        }
+        if let Some(dir) = &self.config.dhcp_hosts_dir
+            && let Err(error) = dhcp_hosts::remove(dir, lease_id).await
+        {
+            tracing::warn!(lease = lease_id, "{error:#}");
         }
         let fabric_lock = self.cluster_fabric_lock(&lease.cluster);
         let fabric_guard = fabric_lock.lock().await;

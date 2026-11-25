@@ -3,6 +3,7 @@
 #   make build                 bin/dpusimaas, bin/mockbmc and bin/dpusim (aarch64)
 #   make test                  dpusimaas's and mockbmc's tests
 #   make prepare-arm           prepare the aarch64 hypervisor ($(ARM_HV))
+#   make private-lan           LAN_MODE=private: the simulators' own LAN between the hypervisors
 #   make deploy                build, then install on the hypervisors and restart
 #   make smoke                 lease a DPU, check its BMCs, end the lease
 #   make qemu                  build and install the patched QEMU on the x86 hypervisor ($(X86_HV))
@@ -27,7 +28,7 @@ CONFIG     ?= $(default_config)
 DPF_VERSION         ?= v26.4.1
 HOSTDRIVER_SIM_REPO ?= quay.io/otuchfel/hostdriver-sim
 
-.PHONY: build build-dpusimaas build-mockbmc build-dpusim prepare-arm prepare-x86 deploy smoke qemu hostdriver-image ovn-sim status logs test
+.PHONY: build build-dpusimaas build-mockbmc build-dpusim prepare-arm prepare-x86 private-lan deploy smoke qemu hostdriver-image ovn-sim status logs test
 
 build: build-dpusimaas build-mockbmc build-dpusim
 
@@ -71,6 +72,13 @@ prepare-arm:
 		deploy/prepare-arm-hv.sh --config "$(CONFIG)"; \
 	else \
 		HOST=$(ARM_HV) deploy/prepare-arm-hv.sh; \
+	fi
+
+private-lan:
+	if [ -n "$(CONFIG)" ]; then \
+		deploy/setup-private-lan.sh --config "$(CONFIG)"; \
+	else \
+		HOST=$(ARM_HV) X86_HV=$(X86_HV) deploy/setup-private-lan.sh; \
 	fi
 
 qemu:

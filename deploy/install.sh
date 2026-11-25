@@ -34,6 +34,10 @@ PREFIX=${PREFIX:-/opt/dpusimaas}
 X86_HV=${X86_HV:-}
 MAX_DPUS=${MAX_DPUS:-4}
 MAX_HOSTS=${MAX_HOSTS:-3}
+LAN_MODE=${LAN_MODE:-bridged}
+# Where dpusimaas reaches the x86 hypervisor, and the hosts' wires to their DPUs go: its ssh
+# address unless set (on a cloud, set it to the private address).
+X86_HV_ADDR=${X86_HV_ADDR:-}
 bin="$here/../bin"
 
 for f in dpusimaas mockbmc dpusim ${X86_HV:+dpusim-x86_64}; do
@@ -58,7 +62,7 @@ EOF
 
 x86_args=
 if [ -n "$X86_HV" ]; then
-    x86_addr=$(ssh -G "$X86_HV" | awk '/^hostname /{print $2}')
+    x86_addr=${X86_HV_ADDR:-$(ssh -G "$X86_HV" | awk '/^hostname /{print $2}')}
     echo "Letting dpusimaas drive $X86_HV ($x86_addr)"
     ARM_HV=$HOST X86_HV=$X86_HV X86_HV_ADDR=$x86_addr PREFIX=$PREFIX "$here/trust-x86-hv.sh"
     # shellcheck disable=SC2029
@@ -69,6 +73,12 @@ if [ -n "$X86_HV" ]; then
     x86_args="--x86-hypervisor root@$x86_addr --x86-dpusim $PREFIX/dpusim"
 fi
 
+lan_args=
+if [ "$LAN_MODE" = private ]; then
+    # The private LAN's dnsmasq (deploy/private-lan.sh) names host-trusted hosts from here.
+    lan_args="--dhcp-hosts-dir /var/lib/dnsmasq/dpusimaas-hosts"
+fi
+
 echo "Copying binaries and the unit"
 # Copy next to the running binaries and swap them in, so a running service isn't hit mid-copy.
 scp -q "$bin/dpusimaas" "$HOST:$PREFIX/dpusimaas.new"
@@ -77,6 +87,7 @@ scp -q "$bin/dpusim" "$HOST:$PREFIX/dpusim.new"
 sed \
     -e "s|@PREFIX@|$PREFIX|g" \
     -e "s|@X86_ARGS@|$x86_args|" \
+    -e "s|@LAN_ARGS@|$lan_args|" \
     -e "s|@MAX_DPUS@|$MAX_DPUS|g" \
     -e "s|@MAX_HOSTS@|$MAX_HOSTS|g" \
     "$here/dpusimaas.service" | ssh "$HOST" "cat > /etc/systemd/system/dpusimaas.service"

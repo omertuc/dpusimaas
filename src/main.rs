@@ -8,6 +8,7 @@ mod bmc;
 mod capacity;
 mod command;
 mod dhcp;
+mod dhcp_hosts;
 mod fabric;
 mod host;
 mod lease;
@@ -92,6 +93,9 @@ struct DpusimaasArgs {
     /// Memory per host VM, MiB
     #[arg(long, default_value_t = 16384)]
     host_memory: u32,
+    /// dnsmasq's --dhcp-hostsdir on a private LAN, where host-trusted hosts are named sim-<lease>
+    #[arg(long)]
+    dhcp_hosts_dir: Option<PathBuf>,
 }
 
 impl DpusimaasArgs {
@@ -117,6 +121,7 @@ impl DpusimaasArgs {
             python: self.python,
             mockbmc: self.mockbmc,
             bfb_versions: self.bfb_versions,
+            dhcp_hosts_dir: self.dhcp_hosts_dir,
             slots: SlotLimits {
                 dpus: self.max_dpus,
                 hosts: self.max_hosts,
