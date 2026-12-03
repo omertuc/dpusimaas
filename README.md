@@ -56,7 +56,10 @@ the simulators directly, like the cluster's nodes, routes `PRIVATE_LAN_CIDR` to 
 hypervisor; see `deploy/setup-private-lan.sh`. The hypervisors can be CentOS Stream as well as RHEL.
 
 dpusimaas itself is Rust (`src/`). Each DPU's BMC is `mockbmc` (`mockbmc/`), a small Go wrapper
-around upstream DPF's mock BlueField Redfish server, so it stays the same as upstream; dpusimaas runs
-one per lease. The host's IPMI BMC is `src/ipmi_bmc.py` (pyghmi), its Redfish sushy-tools
+around upstream DPF's mock BlueField Redfish server; dpusimaas runs one per lease. The build applies
+`hack/mockbmc-host-privilege.patch` to a temporary copy of the pinned Go dependency. It adds the
+BlueField-3 privilege endpoints and models pending settings taking effect on a host power cycle.
+Use `make build-mockbmc` and `make test` so the patch is included. The host's IPMI BMC is
+`src/ipmi_bmc.py` (pyghmi), its Redfish sushy-tools
 (`src/redfish_bmc.py`). `make hostdriver-image` and `make ovn-sim` build the images and chart
 `SIMULATED_DPUS_ONLY` deploys.

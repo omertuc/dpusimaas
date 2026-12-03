@@ -1,0 +1,169 @@
+--- a/handlers_power.go
++++ b/handlers_power.go
+@@ -17,7 +17,9 @@
+ package redfish
+ 
+ import (
++	"maps"
+ 	"net/http"
++	"strings"
+ 
+ 	"k8s.io/klog/v2"
+ )
+@@ -111,17 +113,79 @@
+ 	})
+ }
+ 
++const bf3HostPrivilegePath = "/redfish/v1/Chassis/Card1/NetworkAdapters/NvidiaNetworkAdapter/Oem/Nvidia/HostPrivilegeConfig"
++
++var granularHostPrivileges = [...]string{
++	"FirmwareUpdate", "FlashAccess", "GlobalParametersAccess", "HostParametersAccess",
++	"InternalCPUAccess", "NicReset", "PccUpdate", "PortAccess",
++}
++
++func defaultHostPrivilegeSettings() map[string]any {
++	settings := map[string]any{
++		"HostPrivilegeLevel": "Privileged", "ManagementInterfaceEnabled": true,
++		"PortOwnerEnabled": true, "ReadCountersEnabled": true, "TracerEnabled": true,
++	}
++	for _, key := range granularHostPrivileges {
++		settings[key] = "Default"
++	}
++	return settings
++}
++
++// applyHostPrivilegeSettings is called with the state locked (or during construction).
++func (s *State) applyHostPrivilegeSettings() {
++	s.hostPrivilegeActive = maps.Clone(s.hostPrivilegePending)
++}
++
+ func (s *Server) handleHostPrivilegeConfig(w http.ResponseWriter, r *http.Request) {
++	if r.Method == http.MethodGet || r.Method == http.MethodHead {
++		s.state.mu.RLock()
++		settings := s.state.hostPrivilegeActive
++		if strings.HasSuffix(r.URL.Path, "/Settings") {
++			settings = s.state.hostPrivilegePending
++		}
++		response := map[string]any{
++			"@odata.id": r.URL.Path, "PrivilegeMode": settings["HostPrivilegeLevel"],
++			"PrivilegeSettings": maps.Clone(settings),
++		}
++		s.state.mu.RUnlock()
++		writeJSON(w, http.StatusOK, response)
++		return
++	}
+ 	var body struct {
+-		PrivilegeMode string `json:"PrivilegeMode"`
++		PrivilegeMode     string         `json:"PrivilegeMode"`
++		PrivilegeSettings map[string]any `json:"PrivilegeSettings"`
+ 	}
+ 	if err := decodeBody(r, &body); err != nil {
+ 		writeError(w, http.StatusBadRequest, "Base.1.18.1.MalformedJSON", err.Error())
+ 		return
+ 	}
++	for _, key := range granularHostPrivileges {
++		if value, ok := body.PrivilegeSettings[key]; ok && value != "Default" && value != "Enabled" && value != "Disabled" {
++			writeError(w, http.StatusBadRequest, "Base.1.18.1.PropertyValueNotInList", "Invalid value for "+key)
++			return
++		}
++	}
++	s.state.mu.Lock()
++	if body.PrivilegeMode == "Restricted" {
++		for _, key := range granularHostPrivileges {
++			if s.state.hostPrivilegeActive[key] == "Enabled" {
++				s.state.mu.Unlock()
++				writeError(w, http.StatusConflict, "Base.1.18.1.GeneralError", "An enabled granular privilege is still in force: "+key)
++				return
++			}
++		}
++	}
+ 	if body.PrivilegeMode != "" {
+-		s.state.SetHostPrivilegeMode(body.PrivilegeMode)
++		s.state.hostPrivilegeMode = body.PrivilegeMode
++		s.state.hostPrivilegePending["HostPrivilegeLevel"] = body.PrivilegeMode
++	}
++	if body.PrivilegeMode == "Privileged" {
++		for _, key := range granularHostPrivileges {
++			s.state.hostPrivilegePending[key] = "Enabled"
++		}
+ 	}
++	maps.Copy(s.state.hostPrivilegePending, body.PrivilegeSettings)
++	s.state.mu.Unlock()
+ 	writeJSON(w, http.StatusOK, odata(r.URL.Path))
+ }
+ 
+--- a/routes.go
++++ b/routes.go
+@@ -18,6 +18,7 @@
+ 
+ import (
+ 	"net/http"
++	"strings"
+ 
+ 	rfclient "github.com/nvidia/doca-platform/internal/provisioning/controllers/dpu/state/redfish/client"
+ 
+@@ -74,6 +75,11 @@
+ 	{"HostRshim.Set", http.MethodPost, "/redfish/v1/Systems/{system}/Oem/Nvidia/Actions/HostRshim.Set", (*Server).handleHostRshimSet},
+ 	{"BMCRshim", http.MethodGet, "/" + rfclient.APIEnableBMCRshim, (*Server).handleBMCRShimOem},
+ 	{"BMCRshim", http.MethodPatch, "/" + rfclient.APIEnableBMCRshim, (*Server).handleBMCRShimOem},
++	{"HostPrivilegeConfig", http.MethodGet, bf3HostPrivilegePath, (*Server).handleHostPrivilegeConfig},
++	{"HostPrivilegeConfig", http.MethodGet, bf3HostPrivilegePath + "/Settings", (*Server).handleHostPrivilegeConfig},
++	{"HostPrivilegeConfig", http.MethodPatch, bf3HostPrivilegePath + "/Settings", (*Server).handleHostPrivilegeConfig},
++	{"HostPrivilegeConfig", http.MethodGet, "/" + strings.TrimSuffix(rfclient.APIHostPrivilegeConfigSettings, "/Settings"), (*Server).handleHostPrivilegeConfig},
++	{"HostPrivilegeConfig", http.MethodGet, "/" + rfclient.APIHostPrivilegeConfigSettings, (*Server).handleHostPrivilegeConfig},
+ 	{"HostPrivilegeConfig", http.MethodPatch, "/" + rfclient.APIHostPrivilegeConfigSettings, (*Server).handleHostPrivilegeConfig},
+ 
+ 	// Accounts, factory reset, BMC reset, mTLS.
+--- a/state.go
++++ b/state.go
+@@ -80,14 +80,15 @@
+ 	powerState   string
+ 	oemLastState string
+ 
+-	dpuMode           string
+-	hostPrivilegeMode string
+-	secureBootEnable  bool
+-	secureBootCurrent bool
+-	bmcRShimEnabled   bool
+-	bootTarget        string
+-	bootEnabled       string
+-	virtualMedia      map[string]bool
++	dpuMode                                   string
++	hostPrivilegeMode                         string
++	hostPrivilegeActive, hostPrivilegePending map[string]any
++	secureBootEnable                          bool
++	secureBootCurrent                         bool
++	bmcRShimEnabled                           bool
++	bootTarget                                string
++	bootEnabled                               string
++	virtualMedia                              map[string]bool
+ 
+ 	truststore map[int]string
+ 	nextTrust  int
+@@ -119,6 +120,8 @@
+ 		truststore:        map[int]string{},
+ 		nextTrust:         1,
+ 	}
++	s.hostPrivilegePending = defaultHostPrivilegeSettings()
++	s.applyHostPrivilegeSettings()
+ 	s.firmware[p.InvBMC] = opts.Firmware.BMC
+ 	s.firmware[p.InvUEFI] = opts.Firmware.UEFI
+ 	s.firmware[p.InvNIC] = opts.Firmware.NIC
+@@ -162,6 +165,9 @@
+ func (s *State) SetPowerOn() {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
++	if s.powerState == s.p.PowerOffState {
++		s.applyHostPrivilegeSettings()
++	}
+ 	s.powerState = PowerStateOn
+ 	s.oemLastState = OemLastStateOSUp
+ }
+@@ -239,6 +245,7 @@
+ func (s *State) ApplyActivatedBundle() bool {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
++	s.applyHostPrivilegeSettings() // A host reset also commits pending privilege settings.
+ 	if s.activatedBundle == nil {
+ 		return false
+ 	}

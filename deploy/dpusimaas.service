@@ -4,7 +4,7 @@ After=network-online.target libvirtd.service
 Wants=network-online.target
 
 [Service]
-# dpusim adds root's SSH key to the DPU VMs (~/.ssh/id_ed25519.pub).
+# Optional: set SSH_PUBKEY to a public key file to enable debugging over SSH in DPU guests.
 Environment=HOME=/root
 # The x86 hypervisor's ssh wrapper uses dpusimaas's own key and known-hosts file.
 Environment=PATH=@PREFIX@/ssh:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

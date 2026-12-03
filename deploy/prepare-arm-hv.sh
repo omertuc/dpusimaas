@@ -69,7 +69,7 @@ dnf -q repolist --enabled 2>/dev/null | grep -q . ||
 crb=$(dnf -q repolist --all 2>/dev/null | awk '$1 ~ /^codeready-builder-for-rhel-[0-9]+-(aarch64|x86_64)-(rhui-)?rpms$|^crb$/ { print $1; exit }')
 [ -n "$crb" ] || fail "$HOSTNAME has no CodeReady Builder/CRB repository"
 dnf -q -y --enablerepo="$crb" \
-    install qemu-kvm libvirt libvirt-client virt-install podman ipmitool openssl \
+    install qemu-kvm libvirt libvirt-client virt-install podman ipmitool openssl mtools \
     policycoreutils-python-utils python3 python3-devel gcc libvirt-devel
 systemctl enable --now virtqemud virtstoraged virtnetworkd virtlogd
 if command -v firewall-cmd >/dev/null && systemctl is-active --quiet firewalld; then

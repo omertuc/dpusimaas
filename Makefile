@@ -41,8 +41,8 @@ build-dpusimaas:
 
 build-mockbmc:
 	gofmt -l . | (! grep .) || (echo "gofmt the files above" >&2; exit 1)
-	go vet ./...
-	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o bin/mockbmc ./mockbmc
+	bash hack/go-with-mockbmc.sh vet ./...
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 bash hack/go-with-mockbmc.sh build -o bin/mockbmc ./mockbmc
 
 build-dpusim:
 	cd $(DPUSIM_SRC) && cargo build --release --target aarch64-unknown-linux-musl --target x86_64-unknown-linux-musl
@@ -51,7 +51,7 @@ build-dpusim:
 
 test:
 	cargo test
-	go test ./...
+	bash hack/go-with-mockbmc.sh test ./...
 
 deploy: build
 	if [ -n "$(CONFIG)" ]; then \

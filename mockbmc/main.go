@@ -1,5 +1,5 @@
 // mockbmc is a Zero Trust lease's DPU BMC: upstream DPF's mock BlueField Redfish server
-// (test/mock/dpuagent), as is, on 443 of the lease's address (in the lease's network namespace).
+// (test/mock/dpuagent), on 443 of the lease's address (in the lease's network namespace).
 // dpusimaas runs one per lease and owns everything else about the lease:
 //   - when DPF installs a BFB or resets the DPU's Arm through it, mockbmc tells dpusimaas
 //     (POST /internal/leases/{id}/{boot,reboot} on dpusimaas's internal socket), which drives the
@@ -111,7 +111,7 @@ func controlHandler(state *redfish.State) http.Handler {
 		"power-on":    state.SetPowerOn,
 		"power-off":   state.SetPowerOff,
 		"os-starting": state.SetOSStarting,
-		// Firmware DPF activated takes effect on a host reboot.
+		// The host reset applies staged firmware and host privilege settings.
 		"apply-activated-bundle": func() { state.ApplyActivatedBundle() },
 	}
 	mux := http.NewServeMux()
