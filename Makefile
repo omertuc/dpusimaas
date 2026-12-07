@@ -14,11 +14,13 @@
 # dpusimaas, the BMCs and the DPU VMs run on the aarch64 hypervisor. Host-trusted leases' hosts run on
 # the x86 hypervisor ($(X86_HV); X86_HV= for zero-trust only), driven from there over libvirt+SSH.
 # dpusimaas is Rust; mockbmc (the DPU BMC, upstream DPF's mock Redfish server) is Go.
-# dpusim comes from the openshift-dpf sim (sim/dpusim), at DPUSIM_SRC.
+# dpusim comes from a pinned openshift-dpf revision, not a sibling checkout.
 
 ARM_HV     ?=
 X86_HV     ?=
-DPUSIM_SRC ?= $(HOME)/repos/openshift-dpf/sim/dpusim
+# The simulator is on the fork until it lands in upstream openshift-dpf.
+DPUSIM_REPO ?= https://github.com/omertuc/openshift-dpf.git
+DPUSIM_REF  ?= ccee34f9f59e224c119cf5b3034ad11c9747eb03
 PREFIX     ?= /opt/dpusimaas
 MAX_DPUS   ?= 4
 MAX_HOSTS  ?= 3
@@ -45,9 +47,18 @@ build-mockbmc:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 bash hack/go-with-mockbmc.sh build -o bin/mockbmc ./mockbmc
 
 build-dpusim:
-	cd $(DPUSIM_SRC) && cargo build --release --target aarch64-unknown-linux-musl --target x86_64-unknown-linux-musl
-	cp $(DPUSIM_SRC)/target/aarch64-unknown-linux-musl/release/dpusim bin/dpusim
-	cp $(DPUSIM_SRC)/target/x86_64-unknown-linux-musl/release/dpusim bin/dpusim-x86_64
+	@set -eu; \
+	work=$$(mktemp -d); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	git -C "$$work" init --quiet; \
+	git -C "$$work" fetch --quiet --depth=1 --no-tags "$(DPUSIM_REPO)" "$(DPUSIM_REF)"; \
+	git -C "$$work" checkout --quiet --detach FETCH_HEAD; \
+	printf 'Building dpusim from %s at %s\n' "$(DPUSIM_REPO)" "$$(git -C "$$work" rev-parse HEAD)"; \
+	(cd "$$work/sim/dpusim" && cargo build --locked --release --target-dir "$$work/target" \
+		--target aarch64-unknown-linux-musl --target x86_64-unknown-linux-musl); \
+	mkdir -p bin; \
+	cp "$$work/target/aarch64-unknown-linux-musl/release/dpusim" bin/dpusim; \
+	cp "$$work/target/x86_64-unknown-linux-musl/release/dpusim" bin/dpusim-x86_64
 
 test:
 	cargo test

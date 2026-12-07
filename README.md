@@ -46,7 +46,9 @@ hypervisors:
 packages, libvirt, idempotent LAN bridges, storage, and (on x86) the patched QEMU. Each hypervisor
 must already be RHSM-registered; the scripts intentionally do not handle registration credentials.
 Then run `make deploy CONFIG=...` to build and install dpusimaas with the configured hypervisors and
-slot limits.
+slot limits. The `dpusim` build fetches the pinned `openshift-dpf` commit into a temporary checkout;
+it does not read a sibling working tree. To test another published revision, set `DPUSIM_REPO` and
+`DPUSIM_REF` on the `make` command line.
 
 Where there's no lab LAN to bridge onto (a cloud VPC), set `LAN_MODE=private` and run
 `make private-lan` after preparing the hypervisors: the simulators get a LAN of their own
