@@ -20,7 +20,7 @@ ARM_HV     ?=
 X86_HV     ?=
 # The simulator is on the fork until it lands in upstream openshift-dpf.
 DPUSIM_REPO ?= https://github.com/omertuc/openshift-dpf.git
-DPUSIM_REF  ?= bd463ca4696d151614b51bd31f8b680162ddce4b
+DPUSIM_REF  ?= 231f727319006ea024e51ab9c80550630511afcc
 PREFIX     ?= /opt/dpusimaas
 MAX_DPUS   ?= 4
 MAX_HOSTS  ?= 3
