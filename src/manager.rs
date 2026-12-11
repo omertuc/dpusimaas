@@ -538,7 +538,10 @@ fn record_move(lease: &mut Lease, renewed: &DhcpLease) {
     if lease.ip == Some(renewed.address) {
         return;
     }
-    let previous = lease.ip.map(|ip| ip.to_string()).unwrap_or_default();
+    let previous = match lease.ip {
+        Some(ip) => ip.to_string(),
+        None => String::new(),
+    };
     lease.record(format!(
         "DHCP moved the lease from {previous} to {}",
         renewed.address

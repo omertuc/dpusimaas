@@ -1,0 +1,18 @@
+With the CentOS Stream 10 Clang toolchain, keep write-only globals visible
+as warnings without making them fatal. QEMU 11.1 has these in qemu-keymap
+and qemu-vmsr-helper. All other -Werror behavior is unchanged.
+
+--- a/meson.build
++++ b/meson.build
+@@ -741,6 +741,11 @@ warn_flags = [
+   '-Wno-typedef-redefinition',
+ ]
+ 
++if cc.get_id() == 'clang' and cc.has_argument('-Wunused-but-set-global')
++  add_project_arguments('-Wno-error=unused-but-set-global',
++                        native: false, language: 'c')
++endif
++
+ if host_os != 'darwin'
+   tsa_has_cleanup = cc.compiles('''
+     struct __attribute__((capability("mutex"))) mutex {};

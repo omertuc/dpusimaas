@@ -17,7 +17,8 @@ set -euo pipefail
 
 HOST=${HOST:?the x86 hypervisor (ssh target)}
 here="$(cd "$(dirname "$0")" && pwd)"
-patches=(igb-vpd.patch igb-no-vf-loopback.patch)
+compat_patch=qemu-11.1-clang-unused-but-set-global.patch
+patches=(igb-vpd.patch igb-no-vf-loopback.patch "$compat_patch")
 work=/var/lib/dpusimaas-qemu
 target=/usr/libexec/qemu-kvm-bf3sim
 
@@ -33,19 +34,38 @@ dist=$(rpm -q --qf '%{RELEASE}' qemu-kvm | grep -o '\.el[0-9_]*')
 image="registry.access.redhat.com/ubi$(rpm -E %rhel)/ubi:$(sed 's/.*release \([0-9.]*\).*/\1/' /etc/redhat-release)"
 source_repo="rhel-$(rpm -E %rhel)-for-x86_64-appstream-source-rpms"
 crb_repo="codeready-builder-for-rhel-$(rpm -E %rhel)-x86_64-rpms"
+compat_patch=''
 if . /etc/os-release && [ "$ID" = centos ]; then
     image="quay.io/centos/centos:stream$(rpm -E %rhel)"
     source_repo=appstream-source
     crb_repo=crb
+    case "$nvr" in
+        11.1.0-4.el10) compat_patch=qemu-11.1-clang-unused-but-set-global.patch ;;
+    esac
 fi
 want="qemu-kvm-$nvr $STAMP"
 if [ -x "$TARGET" ] && [ "$(cat "$TARGET.built-from" 2>/dev/null)" = "$want" ]; then
     echo "$TARGET is already built from $want"
     exit 0
 fi
+cache=$WORK/cache
+if [ -r "$cache/BUILT_FROM" ] && [ "$(<"$cache/BUILT_FROM")" = "$want" ] &&
+   (cd "$cache" && sha256sum --status -c SHA256SUMS); then
+    install -m 0755 "$cache/qemu-kvm-bf3sim" "$TARGET"
+    chcon -t qemu_exec_t "$TARGET"
+    if capabilities=$("$TARGET" -device igb,help) &&
+       grep -Fq x-vpd-serial <<<"$capabilities" && grep -Fq x-vf-loopback <<<"$capabilities"; then
+        echo "$want" > "$TARGET.built-from"
+        echo "Installed cached $TARGET from $want"
+        exit 0
+    fi
+    echo "Cached binary failed runtime validation; building on this host" >&2
+    rm -f "$TARGET" "$TARGET.built-from"
+fi
 echo "Building qemu-kvm-$nvr with the igb patches in $image (this takes a while)"
-# Bounded parallelism and no process limit: with all of a big host's cores, the build runs out of
-# processes and threads.
+# Don't oversubscribe a small builder or run out of processes and threads on a large one.
+jobs=$(nproc)
+(( jobs <= 32 )) || jobs=32
 podman run --rm --pids-limit=-1 --cgroups=disabled -v "$WORK:/work:Z" "$image" bash -euc "
     dnf -q -y install rpm-build dnf-plugins-core >/dev/null
     cd /work
@@ -55,7 +75,15 @@ podman run --rm --pids-limit=-1 --cgroups=disabled -v "$WORK:/work:Z" "$image" b
     cp igb-vpd.patch igb-no-vf-loopback.patch ~/rpmbuild/SOURCES/
     last=\$(grep -n '^Patch[0-9]*:' ~/rpmbuild/SPECS/qemu-kvm.spec | tail -1 | cut -d: -f1)
     sed -i \"\${last}a Patch9999: igb-vpd.patch\nPatch10000: igb-no-vf-loopback.patch\" ~/rpmbuild/SPECS/qemu-kvm.spec
-    rpmbuild -bc --define 'dist $dist' --define '_smp_mflags -j32' ~/rpmbuild/SPECS/qemu-kvm.spec > /work/build.log 2>&1 || { tail -40 /work/build.log; exit 1; }
+    if [ -n '$compat_patch' ]; then
+        cp '$compat_patch' ~/rpmbuild/SOURCES/
+        sed -i \"\$((last + 2))a Patch10001: $compat_patch\" ~/rpmbuild/SPECS/qemu-kvm.spec
+    fi
+    rpmbuild -bc --define 'dist $dist' --define '_smp_mflags -j$jobs' ~/rpmbuild/SPECS/qemu-kvm.spec > /work/build.log 2>&1 || {
+        grep -n -m 12 -E 'error:|^FAILED:' /work/build.log || true
+        tail -20 /work/build.log
+        exit 1
+    }
     cp ~/rpmbuild/BUILD/qemu-*/qemu_kvm_build/qemu-system-x86_64 /work/qemu-kvm-bf3sim
 "
 install -m 0755 "$WORK/qemu-kvm-bf3sim" "$TARGET"

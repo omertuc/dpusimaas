@@ -32,4 +32,5 @@ main.app.configure(extra_config={
 })
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(cert, key)
-main.app.run(host="::", port=443, ssl_context=context)
+# The private LAN and the addresses returned by the lease API are IPv4.
+main.app.run(host="0.0.0.0", port=443, ssl_context=context)

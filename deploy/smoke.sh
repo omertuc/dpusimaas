@@ -82,8 +82,23 @@ if [ -n "$X86_HV" ]; then
     ipmi_user=$(field "['ipmi_user']" <<<"$lease"); ipmi_password=$(field "['ipmi_password']" <<<"$lease")
     echo "leased $id at $ip (host VM $vm)"
 
-    systems=$(curl -sfk --max-time 30 -u "$ipmi_user:$ipmi_password" "https://$ip/redfish/v1/Systems" | field "['Members@odata.count']") \
-        || fail "the host's Redfish doesn't answer at $ip"
+    if ! systems=$(curl -sSfk --connect-timeout 8 --max-time 30 -u "$ipmi_user:$ipmi_password" "https://$ip/redfish/v1/Systems" | field "['Members@odata.count']"); then
+        # Capture evidence while the lease and its network namespace still exist.
+        ns="dpusim-$id"
+        timing='http=%{http_code} tcp=%{time_connect} tls=%{time_appconnect} first_byte=%{time_starttransfer}\n'
+        {
+            echo 'Redfish service root from the Arm host:'
+            curl -sk --noproxy '*' --max-time 5 -o /dev/null -w "$timing" "https://$ip/redfish/v1/" || true
+            echo 'Redfish service root from inside the lease namespace:'
+            ip netns exec "$ns" curl -sk --noproxy '*' --max-time 5 -o /dev/null -w "$timing" https://127.0.0.1/redfish/v1/ || true
+            echo 'Authenticated Systems response timing inside the lease namespace:'
+            ip netns exec "$ns" curl -sk --noproxy '*' --max-time 8 -o /dev/null -w "$timing" -u "$ipmi_user:$ipmi_password" https://127.0.0.1/redfish/v1/Systems || true
+            echo 'libvirt from the Arm host, then from inside the lease namespace:'
+            PATH="$PREFIX/ssh:$PATH" timeout 10s virsh -c "qemu+ssh://$X86_HV/system" domstate "$vm" || echo "Arm libvirt exit: $?"
+            PATH="$PREFIX/ssh:$PATH" timeout 10s ip netns exec "$ns" virsh -c "qemu+ssh://$X86_HV/system" domstate "$vm" || echo "Lease namespace libvirt exit: $?"
+        } >&2
+        fail "the host's Redfish doesn't answer at $ip"
+    fi
     [ "$systems" = 1 ] || fail "the host's Redfish shows $systems systems, want 1"
     [ "$(curl -sk -o /dev/null -w '%{http_code}' "https://$ip/redfish/v1/Systems")" = 401 ] || fail "the host's Redfish answers without a password"
     echo "ok   the host's Redfish shows its one system, with a password"

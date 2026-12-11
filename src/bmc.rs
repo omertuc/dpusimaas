@@ -422,7 +422,7 @@ async fn wait_until_redfish_listens(process: &mut Child, lease_id: &str) -> Resu
             bail!("it exited ({status}) before it was up; its output is in the journal");
         }
         let listening = netns::run_in(lease_id, || {
-            Ok(std::net::TcpStream::connect((std::net::Ipv6Addr::LOCALHOST, 443)).is_ok())
+            Ok(std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, 443)).is_ok())
         })
         .await?;
         if listening {

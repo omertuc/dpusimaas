@@ -212,14 +212,13 @@ pub fn expiry(ttl_hours: i64) -> Option<DateTime<Utc>> {
 }
 
 pub fn until_text(expires: Option<DateTime<Utc>>) -> String {
-    expires
-        .map(|expires| {
-            format!(
-                " until {}",
-                expires.to_rfc3339_opts(SecondsFormat::Secs, true)
-            )
-        })
-        .unwrap_or_default()
+    let Some(expires) = expires else {
+        return String::new();
+    };
+    format!(
+        " until {}",
+        expires.to_rfc3339_opts(SecondsFormat::Secs, true)
+    )
 }
 
 fn random_hex_digits(count: usize) -> String {
