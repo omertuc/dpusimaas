@@ -3,7 +3,7 @@ set -euo pipefail
 
 # DPF 26.8 asks the host agent's DMS CLI for this leaf using the simulated PF.
 if [[ $# == 4 && $1 == --target && $2 == pci/* && $3 == --json && $4 == /nvidia/mode/operating-mode ]]; then
-  /usr/local/libexec/dpusim-host/log dms-cli "$@"
+  /usr/local/libexec/dpusim-host/log dms-cli "$@" 2>/dev/null || true
   printf '%s\n' '{"operating-mode":"dpu"}'
   exit 0
 fi
