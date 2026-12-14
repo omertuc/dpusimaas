@@ -6,6 +6,10 @@ FROM ${BASE}
 COPY sim/ /usr/local/libexec/dpusim-host/
 COPY bin/ /usr/local/libexec/dpusim-host/bin/
 COPY dms/dmsc dms/dmscli dms/dmsd /opt/mellanox/doca/services/dms/
-RUN mv /hostagent /hostagent.real && mv /usr/sbin/rshim /usr/sbin/rshim.real
+RUN mv /hostagent /hostagent.real && mv /usr/sbin/rshim /usr/sbin/rshim.real \
+    && if [ -x /opt/mellanox/doca/services/dms/dms-cli ]; then \
+         mv /opt/mellanox/doca/services/dms/dms-cli /opt/mellanox/doca/services/dms/dms-cli.real; \
+       fi
+COPY dms/dms-cli /opt/mellanox/doca/services/dms/dms-cli
 COPY hostagent /hostagent
 COPY rshim /usr/sbin/rshim
