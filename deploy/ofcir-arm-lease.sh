@@ -29,7 +29,7 @@ token=$(<"$OFCIR_TOKEN_FILE")
 printf 'X-OFCIRTOKEN: %s\n' "$token" > "$scratch/headers"
 unset token
 curl_options=(--disable --silent --noproxy '*' --proto '=https' --connect-timeout 5
-  --max-time 60 --header "@$scratch/headers" --output "$scratch/body" --write-out '%{response_code}')
+  --max-time 60 --output "$scratch/body" --write-out '%{response_code}')
 if [[ -n ${OFCIR_CA_FILE:-} ]]; then
   [[ -s $OFCIR_CA_FILE ]]
   mkdir "$scratch/empty-ca-dir"
@@ -37,7 +37,7 @@ if [[ -n ${OFCIR_CA_FILE:-} ]]; then
 fi
 request() {
   local code rc
-  if code=$(curl "${curl_options[@]}" "$@"); then
+  if code=$(curl "${curl_options[@]}" --header "@$scratch/headers" "$@"); then
     printf '%s' "$code"
   else
     rc=$?
@@ -75,6 +75,15 @@ if [[ $1 == release ]]; then
 fi
 
 [[ ! -e ${state}requested ]] || fail 'request already attempted; refusing a duplicate'
+# A credential-free HEAD proves TLS and the hostname before creating any
+# allocation state. An HTTP error still establishes the TLS connection;
+# never follow redirects or send the broker token during this probe.
+if tls_code=$(curl "${curl_options[@]}" --max-time 15 --head "$url"); then
+  [[ $tls_code =~ ^[1-5][0-9]{2}$ ]] || fail 'broker TLS preflight did not receive HTTP; no acquisition attempted'
+else
+  rc=$?
+  fail "broker TLS preflight curl exit $rc; no acquisition attempted"
+fi
 write_state requested "$owner"
 code=$(request --request POST --get --data-urlencode "name=$owner" --data-urlencode 'type=assisted_arm64_el9' "$url") ||
   fail 'acquire transport failed; reconcile by requester before retrying'
