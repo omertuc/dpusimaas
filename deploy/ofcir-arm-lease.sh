@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Independent Assisted Arm lease for a job that already owns an OFCIR x86 lease.
-# Use a job-private state directory, never the stock x86 shared files.
+# Use a job-private state directory, or a flat file prefix for Prow SHARED_DIR.
+# Never overwrite the stock x86 shared files.
 set -euo pipefail
 umask 077
 [[ $# == 1 && ( $1 == acquire || $1 == release ) ]] || { echo 'Usage: ofcir-arm-lease.sh acquire|release' >&2; exit 2; }
@@ -11,8 +12,14 @@ url=${OFCIR_URL:-https://ofcir.apps-int.master.ci.devcluster.openshift.com/v1/of
 state=$OFCIR_ARM_STATE
 owner=$OFCIR_ARM_OWNER
 [[ $url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/v1/ofcir$ && $owner =~ ^[A-Za-z0-9._/-]{1,200}$ ]]
-install -d -m 0700 -- "$state"
-exec 9>"$state/lock"
+if [[ ${OFCIR_ARM_FLAT_STATE:-false} == true ]]; then
+  [[ -d $(dirname -- "$state") ]]
+  state=${state}-
+else
+  install -d -m 0700 -- "$state"
+  state=${state}/
+fi
+exec 9>"${state}lock"
 flock -n 9
 
 scratch=$(mktemp -d)
@@ -28,27 +35,36 @@ if [[ -n ${OFCIR_CA_FILE:-} ]]; then
   mkdir "$scratch/empty-ca-dir"
   curl_options+=(--cacert "$OFCIR_CA_FILE" --capath "$scratch/empty-ca-dir")
 fi
-request() { curl "${curl_options[@]}" "$@"; }
+request() {
+  local code rc
+  if code=$(curl "${curl_options[@]}" "$@"); then
+    printf '%s' "$code"
+  else
+    rc=$?
+    printf 'OFCIR Arm: curl transport exit %d\n' "$rc" >&2
+    return "$rc"
+  fi
+}
 write_state() {
   # This file contains only explicitly selected, non-credential fields.
-  printf '%s\n' "$2" > "$state/$1.tmp"
-  mv -f -- "$state/$1.tmp" "$state/$1"
+  printf '%s\n' "$2" > "${state}$1.tmp"
+  mv -f -- "${state}$1.tmp" "${state}$1"
 }
 valid_id() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; }
 fail() { printf 'OFCIR Arm: %s\n' "$*" >&2; exit 1; }
 
 if [[ $1 == release ]]; then
-  if [[ ! -e $state/requested ]]; then
+  if [[ ! -e ${state}requested ]]; then
     echo 'OFCIR Arm: no acquisition was attempted'
     exit 0
   fi
-  [[ $(<"$state/requested") == "$owner" ]] || fail 'request owner does not match saved state'
-  if [[ -e $state/released ]]; then
+  [[ $(<"${state}requested") == "$owner" ]] || fail 'request owner does not match saved state'
+  if [[ -e ${state}released ]]; then
     echo 'OFCIR Arm: previously released'
     exit 0
   fi
-  [[ -s $state/id ]] || fail 'acquisition outcome unknown; reconcile by requester with the broker'
-  id=$(<"$state/id")
+  [[ -s ${state}id ]] || fail 'acquisition outcome unknown; reconcile by requester with the broker'
+  id=$(<"${state}id")
   valid_id "$id" || fail 'invalid saved lease ID'
   code=$(request --request DELETE --get --data-urlencode "name=$owner" --data-urlencode 'rv=99' "$url/$id") ||
     fail 'release transport failed; lease state retained'
@@ -58,7 +74,7 @@ if [[ $1 == release ]]; then
   exit 0
 fi
 
-[[ ! -e $state/requested ]] || fail 'request already attempted; refusing a duplicate'
+[[ ! -e ${state}requested ]] || fail 'request already attempted; refusing a duplicate'
 write_state requested "$owner"
 code=$(request --request POST --get --data-urlencode "name=$owner" --data-urlencode 'type=assisted_arm64_el9' "$url") ||
   fail 'acquire transport failed; reconcile by requester before retrying'
