@@ -54,24 +54,38 @@ PY
   )
   peer=$(ip -o route get "$dpu" | awk '{for(i=1;i<NF;i++)if($i=="src") print $(i+1)}')
   [[ $dpu =~ ^192\.168\.200\.[0-9]+$ && $peer == 192.168.200.1 ]]
-  timeout 20 oc debug --quiet --namespace=default --to-namespace=default node/"$node" -- chroot /host nsenter -t 1 -m -n -- bash -euc '
+  printf 'Checking relay prerequisites on %s\n' "$node" >&2
+  timeout 65 oc debug --quiet --namespace=default --to-namespace=default node/"$node" -- chroot /host nsenter -t 1 -m -n -- bash -euc '
     unit=$1 dpu=$2 peer=$3 payload=$4
-    p=$(ovs-vsctl get Interface rep0-0 ofport)
-    f=$(ovs-ofctl dump-flows br-sfc)
-    grep -E "in_port=${p}([ ,]|$)" <<< "$f" >/dev/null
-    link=$(ip -o link show dev pf0hpf-w)
-    [[ $link != *" master "* && $link != *",UP,"* ]]
-    [[ -z $(ip -o -4 addr show dev pf0hpf-w) ]]
+    die() { printf "PCIe relay preflight: %s\n" "$1" >&2; exit 1; }
+    for tool in ovs-vsctl ovs-ofctl ip systemd-run ss /usr/bin/python3; do
+      command -v "$tool" >/dev/null || die "required host tool missing: $tool"
+    done
+    p=$(ovs-vsctl --timeout=5 get Interface rep0-0 ofport) || die "representor rep0-0 unavailable"
+    [[ $p =~ ^[1-9][0-9]*$ ]] || die "representor rep0-0 has no valid OVS port"
+    # DPU Ready can precede OVS flow reconciliation; verify the actual inlet
+    # flow before bringing up the otherwise-isolated end of the veth.
+    matched=false
+    for _ in {1..10}; do
+      f=$(timeout 4 ovs-ofctl dump-flows br-sfc) || die "cannot read br-sfc flows"
+      if grep -Eq "in_port=${p}([ ,]|$)" <<< "$f"; then matched=true; break; fi
+      sleep 2
+    done
+    [[ $matched == true ]] || die "br-sfc has no ingress flow for rep0-0 (ofport $p)"
+    link=$(ip -o link show dev pf0hpf-w) || die "host wire pf0hpf-w is missing"
+    [[ $link != *" master "* && $link != *",UP,"* ]] || die "host wire is already up or attached to a bridge"
+    [[ -z $(ip -o -4 addr show dev pf0hpf-w) ]] || die "host wire unexpectedly has an IPv4 address"
     umask 077
     printf %s "$payload" | base64 -d > "/run/$unit.py"
-    ip link set pf0hpf-w up
-    systemd-run --quiet --unit "$unit" --property=RuntimeMaxSec=280 /usr/bin/python3 "/run/$unit.py" --bind "$dpu" --peer "$peer" --seconds 220
+    ip link set pf0hpf-w up || die "cannot bring up host wire"
+    systemd-run --quiet --unit "$unit" --property=RuntimeMaxSec=280 /usr/bin/python3 "/run/$unit.py" --bind "$dpu" --peer "$peer" --seconds 220 || die "cannot start relay service"
     for _ in {1..12}; do
       listeners=$(ss -H -ltn "sport = :16660")
       if grep -Fq "$dpu:16660" <<< "$listeners"; then exit 0; fi
+      if systemctl is-failed --quiet "$unit.service"; then die "relay service exited before listening"; fi
       sleep 1
     done
-    exit 1
+    die "relay service did not bind the expected port"
   ' -- "$unit" "$dpu" "$peer" "$payload"
   printf '%s %s\n' "$dpu" "$endpoint"
 done
